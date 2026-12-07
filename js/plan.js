@@ -34,25 +34,72 @@ const Plan = (() => {
   const fmtPace = sec => { sec = Math.round(sec); return Math.floor(sec / 60) + ':' + pad(sec % 60) + '/km'; };
   const fmtMin = m => m >= 60 ? `${Math.floor(m / 60)}${NB}h${NB}${pad(Math.round(m % 60))}` : `${Math.round(m)}${NB}min`;
 
+  // Temps de course tenant compte de la distance : « 2:15 » sur un semi = 2 h 15, pas 2 min 15 s.
+  // Une allure plus rapide que 2:30/km est impossible : on relit alors « a:b » comme heures:minutes.
+  function parseRaceTime(s, km) {
+    const t = parseTime(s);
+    if (!t || !+km) return t;
+    const parts = String(s).trim().split(':');
+    if (t / km < 150 && parts.length === 2 && !/h/i.test(s)) return (+parts[0]) * 3600 + (+parts[1]) * 60;
+    return t;
+  }
+  const plausible = (t, km) => t && km && t / km >= 150 && t / km <= 900;
+  const normTime = (s, km) => { const t = parseRaceTime(s, km); if (!t) return s; const h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), x = t % 60; return h ? `${h}:${pad(m)}:${pad(x)}` : `${m}:${pad(x)}`; };
+
   // Allure équivalente 10 km (s/km), via la formule de Riegel à partir de la perf de référence.
   function base10k(p) {
-    const t = parseTime(p.refTime), d = +p.refDist;
-    if (t && d) return t * Math.pow(10 / d, 1.06) / 10;
+    const d = +p.refDist, t = parseRaceTime(p.refTime, d);
+    if (plausible(t, d)) return t * Math.pow(10 / d, 1.06) / 10;
     return { debutant: 400, intermediaire: 330, confirme: 280 }[p.level] || 330;
   }
+  // Allures d'entraînement dérivées de l'allure 10 km (b), cohérentes avec les tables VDOT de Daniels :
+  // EF ≈ +20 à +30 %, allure marathon ≈ +10 %, seuil ≈ allure semi (+4 %), VMA ≈ allure 3 000 m (-8 %).
   function paces(p, race) {
     const b = base10k(p);
     const dist = race ? +race.distance : 10;
     const pred = b * 10 * Math.pow(dist / 10, 1.06);
-    const tgt = race ? parseTime(race.targetTime) : null;
-    return { ef: [b * 1.22, b * 1.32], recup: b * 1.4, seuil: b * 1.05, vma: b * 0.92, race: (tgt || pred) / dist, predicted: pred, target: tgt };
+    let tgt = race ? parseRaceTime(race.targetTime, dist) : null;
+    if (!plausible(tgt, dist)) tgt = null;
+    const d = +p.refDist, rt = parseRaceTime(p.refTime, d);
+    return { base: b, ef: [b * 1.2, b * 1.3], recup: b * 1.38, marathon: b * 1.1, seuil: b * 1.04, vma: b * 0.92,
+      race: (tgt || pred) / dist, predicted: pred, target: tgt, dist, ref: plausible(rt, d) ? { t: rt, d } : null };
   }
-  // Zones cardio par la méthode de Karvonen (FC de réserve).
+
+  // Données cardio effectives : saisies dans le profil, sinon estimées à partir de Garmin ou de l'âge.
+  function median(a) { a = a.filter(x => x > 0).sort((x, y) => x - y); return a.length ? a[Math.floor(a.length / 2)] : null; }
+  function hrInfo(p) {
+    const acts = p.activities || [];
+    const seenMax = Math.max(0, ...acts.map(a => +a.maxHr || 0));
+    const ageMax = +p.age ? Math.round(208 - 0.7 * +p.age) : null; // formule de Tanaka
+    const rhrs = [...Object.values(p.health || {}).map(h => +h.rhr), ...Object.values(p.checks || {}).map(c => +c.rhr)];
+    const seenRest = median(rhrs);
+    let max = +p.fcMax, maxSrc = 'profil';
+    if (!max && seenMax >= 150) { max = Math.max(seenMax, ageMax || 0); maxSrc = seenMax >= (ageMax || 0) ? 'garmin' : 'âge'; }
+    else if (!max && ageMax) { max = ageMax; maxSrc = 'âge'; }
+    let rest = +p.fcRepos, restSrc = 'profil';
+    if (!rest && seenRest) { rest = seenRest; restSrc = 'garmin'; }
+    else if (!rest) { rest = 60; restSrc = 'défaut'; }
+    const lthr = +p.lthr || null;
+    return { max: max || null, rest, lthr, maxSrc, restSrc, seenMax: seenMax || null, seenRest, ageMax,
+      method: lthr ? 'seuil' : max ? 'karvonen' : null, estimated: !!max && (maxSrc !== 'profil' || restSrc !== 'profil') && !lthr };
+  }
+  // Zones cardio : à partir de la FC au seuil si connue (méthode Friel), sinon Karvonen (FC de réserve).
   function zones(p) {
-    if (!+p.fcMax) return null;
-    const r = +p.fcRepos || 60, res = +p.fcMax - r, z = a => Math.round(r + res * a);
-    return { Z1: [z(.5), z(.6)], Z2: [z(.6), z(.7)], Z3: [z(.7), z(.8)], Z4: [z(.8), z(.9)], Z5: [z(.9), +p.fcMax] };
+    const h = hrInfo(p);
+    if (h.lthr) { const L = h.lthr, z = a => Math.round(L * a), top = h.max || Math.round(L * 1.08);
+      return { Z1: [z(.7), z(.85) - 1], Z2: [z(.85), z(.9) - 1], Z3: [z(.9), z(.95) - 1], Z4: [z(.95), L], Z5: [L + 1, top] }; }
+    if (!h.max) return null;
+    const r = h.rest, res = h.max - r, z = a => Math.round(r + res * a);
+    return { Z1: [z(.5), z(.6) - 1], Z2: [z(.6), z(.7) - 1], Z3: [z(.7), z(.8) - 1], Z4: [z(.8), z(.9) - 1], Z5: [z(.9), h.max] };
   }
+  const ZONE_INFO = {
+    Z1: { name: 'Récupération', feel: 'Très facile, respiration calme', use: 'Retour au calme, footing de récup' },
+    Z2: { name: 'Endurance fondamentale', feel: 'Tu peux parler en phrases complètes', use: 'Footings, sortie longue : 75 à 80 % de ton volume' },
+    Z3: { name: 'Tempo / allure marathon', feel: 'Tu parles par phrases courtes', use: 'Fin de sortie longue, allure marathon' },
+    Z4: { name: 'Seuil', feel: 'Quelques mots seulement, effort soutenu', use: 'Fractionné long, allure semi ou 10 km' },
+    Z5: { name: 'VMA', feel: 'Impossible de parler, effort maximal', use: 'Fractionné court : 200 à 1 000 m' }
+  };
+  const zonePace = pc => ({ Z1: [pc.recup], Z2: pc.ef, Z3: [pc.marathon], Z4: [pc.seuil], Z5: [pc.vma] });
   const zTxt = (ctx, z) => ctx.zones ? `${z} (${ctx.zones[z][0]}–${ctx.zones[z][1]}${NB}bpm)` : z;
   const efTxt = ctx => `${fmtPace(ctx.pc.ef[0])} à ${fmtPace(ctx.pc.ef[1])}`;
   const efMin = (k, ctx) => k * (ctx.pc.ef[0] + ctx.pc.ef[1]) / 2 / 60;
@@ -281,5 +328,5 @@ const Plan = (() => {
     return plan.weeks.find(w => ds >= w.start && ds <= fmt(add(parse(w.start), 6))) || null;
   }
 
-  return { fmt, parse, add, monday, diff, parseTime, fmtTime, fmtPace, fmtMin, km, paces, zones, generate, targetRace, sessionOn, weekOf, ef, restSession, PHASES };
+  return { fmt, parse, add, monday, diff, parseTime, parseRaceTime, normTime, plausible, hrInfo, ZONE_INFO, zonePace, fmtTime, fmtPace, fmtMin, km, paces, zones, generate, targetRace, sessionOn, weekOf, ef, restSession, PHASES };
 })();

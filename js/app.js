@@ -14,6 +14,13 @@ const App = (() => {
   const TYPE_COLOR = { ef: 'var(--lime)', long: 'var(--lime)', quality: 'var(--orange)', renfo: 'var(--blue)', race: 'var(--red)', rest: 'var(--line)' };
   const DISTS = [['5', '5 km'], ['10', '10 km'], ['21.1', 'Semi-marathon'], ['42.195', 'Marathon']];
   const GOAL_TYPES = { chrono: ['🏁', 'Chrono'], poids: ['⚖️', 'Poids'], regularite: ['📅', 'Régularité'], autre: ['🎯', 'Autre'] };
+  // Libellés et exemples des champs selon le type d'objectif : [intitulé, actuel, cible, ex. actuel, ex. cible, unité]
+  const GOAL_FIELDS = {
+    chrono: ['ex. Semi en moins de 2 h', 'Record actuel', 'Temps visé', 'ex. 2:15:00', 'ex. 1:59:59', ''],
+    poids: ['ex. Perdre 3 kg avant le semi', 'Poids actuel (kg)', 'Poids visé (kg)', 'ex. 76,5', 'ex. 74', 'kg'],
+    regularite: ['ex. Courir 4 fois par semaine', 'Séances / semaine actuellement', 'Séances / semaine visées', 'ex. 2', 'ex. 4', 'séances/sem.'],
+    autre: ['ex. Finir un trail de 30 km', 'Situation actuelle', 'Cible', 'facultatif', 'facultatif', '']
+  };
 
   let S = { profiles: [], activeId: null };
   let screen = 'accueil', planTab = 'plan', openWeek = null, formId = null, redoCheck = false;
@@ -146,6 +153,7 @@ const App = (() => {
         <label class="field"><span>FC repos</span><input class="f" id="pf-fcRepos" type="number" inputmode="numeric" value="${esc(p.fcRepos)}"></label>
         <label class="field"><span>VFC moy. (ms)</span><input class="f" id="pf-hrvBase" type="number" inputmode="numeric" value="${esc(p.hrvBase)}"></label>
       </div>
+      <p class="mute" style="margin:-4px 0 6px">Tu ne connais pas tes valeurs ? Laisse vide : elles seront estimées, puis précise-les dans Plan → Zones cardio.</p>
       <h2>Disponibilités</h2>
       <p class="mute" style="margin-bottom:8px">Jours où tu peux t'entraîner</p>
       <div class="chips" id="pf-days" style="margin-bottom:14px">${D3.map((d, i) => `<span class="chip ${days.includes(i) ? 'on' : ''}" data-d="${i}" onclick="this.classList.toggle('on')">${d}</span>`).join('')}</div>
@@ -311,22 +319,69 @@ const App = (() => {
     }
     html += `</div>`;
     // Allures et zones
-    const pc = plan.ctx.pc, z = plan.ctx.zones;
-    html += `<h2>Tes allures</h2><div class="card"><table class="paces">
-      <tr><td>Endurance (EF)</td><td>${Plan.fmtPace(pc.ef[0])} – ${Plan.fmtPace(pc.ef[1])}</td></tr>
+    const pc = plan.ctx.pc;
+    const gap = pc.target ? (pc.predicted - pc.target) / pc.predicted : 0;
+    html += `<h2>Tes allures</h2><div class="card">
+      <p class="mute" style="margin-bottom:8px">${pc.ref ? `Calculées à partir de ta perf : ${distName(pc.ref.d)} en ${Plan.fmtTime(pc.ref.t)} (équivalent 10${NB}km : ${Plan.fmtTime(pc.base * 10)})` : `⚠️ Pas de perf de référence valide : allures estimées selon ton niveau. <button class="link" onclick="App.editProfile('${p.id}')">Ajouter ma perf</button>`}</p>
+      <table class="paces">
+      <tr><td>Endurance fondamentale (EF)</td><td>${Plan.fmtPace(pc.ef[0])} – ${Plan.fmtPace(pc.ef[1])}</td></tr>
+      <tr><td>Allure marathon</td><td>${Plan.fmtPace(pc.marathon)}</td></tr>
       <tr><td>Seuil</td><td>${Plan.fmtPace(pc.seuil)}</td></tr>
-      <tr><td>VMA</td><td>${Plan.fmtPace(pc.vma)}</td></tr>
+      <tr><td>VMA (fractionné court)</td><td>${Plan.fmtPace(pc.vma)}</td></tr>
       <tr><td>Allure course ${pc.target ? '(objectif)' : '(estimée)'}</td><td style="color:var(--orange)">${Plan.fmtPace(pc.race)}</td></tr>
       <tr><td>Temps ${pc.target ? 'visé' : 'estimé'}</td><td>${Plan.fmtTime(pc.target || pc.predicted)}</td></tr>
-      ${pc.target && Math.abs(pc.target - pc.predicted) / pc.predicted > 0.03 ? `<tr><td>Temps estimé selon ta perf</td><td class="mute">${Plan.fmtTime(pc.predicted)}</td></tr>` : ''}
+      ${pc.target && Math.abs(gap) > 0.03 ? `<tr><td>Temps possible selon ta perf</td><td class="mute">${Plan.fmtTime(pc.predicted)}</td></tr>` : ''}
     </table>
-    ${z ? `<h3 style="font-size:16px;margin-top:14px">Zones cardio</h3><table class="paces">${Object.entries(z).map(([k, [a, b]]) => `<tr><td>${k}</td><td>${a} – ${b}${NB}bpm</td></tr>`).join('')}</table>` : '<p class="mute" style="margin-top:10px">Renseigne ta FC max et ta FC de repos dans ton profil pour obtenir tes zones cardio.</p>'}
-    ${!p.refTime ? '<p class="mute" style="margin-top:10px">💡 Ajoute une perf de référence dans ton profil pour des allures plus précises.</p>' : ''}
+    ${gap > 0.08 ? `<div class="alert" style="margin:10px 0 0">🎯 Objectif ambitieux : ${num(gap * 100, 0)}${NB}% plus rapide que ce que prédit ta perf. Vise d'abord une course de préparation pour le confirmer.</div>` : ''}
     </div>
+    ${zonesCard(p, pc)}
     <div style="text-align:center"><button class="link" onclick="App.restartPlan()">Recalculer le plan à partir de cette semaine</button></div>`;
     return html + '</section>';
   };
 
+  // Zones cardio avec la source des données et l'allure correspondante
+  const SRC = { profil: 'saisie', garmin: 'Garmin', 'âge': 'estimée selon ton âge', 'défaut': 'valeur par défaut' };
+  function zonesCard(p, pc) {
+    const h = Plan.hrInfo(p), z = Plan.zones(p);
+    if (!z) return `<div class="card"><h3>Zones cardio</h3><p class="mute" style="margin:6px 0 12px">Il manque ta FC max. Réponds à 3 questions pour définir tes zones Z1 à Z5.</p><button class="btn sm" onclick="App.go('zonesForm')">Définir mes zones</button></div>`;
+    const zp = Plan.zonePace(pc), col = ['#8b96a5', 'var(--lime)', 'var(--yellow)', 'var(--orange)', 'var(--red)'];
+    const how = h.method === 'seuil' ? `FC au seuil ${h.lthr}${NB}bpm (méthode Friel)` : `FC max ${h.max}${NB}bpm (${SRC[h.maxSrc]}) · FC repos ${h.rest}${NB}bpm (${SRC[h.restSrc]})`;
+    return `<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><h3>Zones cardio</h3>${h.estimated ? '<span class="tag t-yellow">estimées</span>' : ''}</div>
+      <p class="mute" style="margin:4px 0 8px">${how}</p>
+      ${Object.entries(z).map(([k, [a, b]], i) => { const I = Plan.ZONE_INFO[k], pz = zp[k];
+        return `<div class="zrow ${['Z2', 'Z3', 'Z4'].includes(k) ? 'key' : ''}"><span class="zdot" style="background:${col[i]}"></span>
+          <div class="zt"><b>${k} · ${I.name}</b><small class="mute">${I.feel} · ${I.use}</small></div>
+          <div class="zv"><b>${a}–${b}${NB}bpm</b><small class="mute">${pz.length > 1 ? Plan.fmtPace(pz[0]).replace('/km', '') + '–' + Plan.fmtPace(pz[1]) : '~' + Plan.fmtPace(pz[0])}</small></div></div>`; }).join('')}
+      <button class="btn sm ghost" style="margin-top:12px" onclick="App.go('zonesForm')">${h.estimated ? 'Préciser mes zones' : 'Modifier mes zones'}</button></div>`;
+  }
+
+  // Questionnaire des zones cardio, pré-rempli avec les données connues
+  V.zonesForm = p => {
+    const h = Plan.hrInfo(p);
+    const hint = (t) => `<small class="mute" style="display:block;margin-top:4px">${t}</small>`;
+    return `<section class="wrap"><h1>Mes zones cardio</h1>
+      <p class="mute" style="margin:4px 0 14px">3 questions. Les champs sont pré-remplis avec ce que l'app connaît déjà : corrige si besoin.</p>
+      <div class="card"><h3>1. Ta FC maximale</h3>
+        <p class="mute" style="margin:4px 0 10px">La plus haute fréquence vue en fin de course ou de test à fond (montre Garmin : Statistiques de performances → Fréquence cardiaque max).</p>
+        <label class="field"><span>FC max (bpm)</span><input class="f" id="zf-max" type="number" inputmode="numeric" value="${esc(p.fcMax || (h.max && h.maxSrc !== 'profil' ? h.max : ''))}"></label>
+        ${hint([h.seenMax ? `Max vu dans tes activités importées : ${h.seenMax}${NB}bpm` : '', h.ageMax ? `Estimation selon ton âge : ${h.ageMax}${NB}bpm` : 'Indique ton âge dans le profil pour une estimation'].filter(Boolean).join(' · '))}</div>
+      <div class="card"><h3>2. Ta FC au repos</h3>
+        <p class="mute" style="margin:4px 0 10px">Mesurée le matin au réveil, allongé, avant de te lever (Garmin : FC au repos du jour).</p>
+        <label class="field"><span>FC repos (bpm)</span><input class="f" id="zf-rest" type="number" inputmode="numeric" value="${esc(p.fcRepos || h.seenRest || '')}"></label>
+        ${h.seenRest ? hint(`Médiane de tes relevés Garmin et check forme : ${h.seenRest}${NB}bpm`) : ''}</div>
+      <div class="card"><h3>3. Ta FC au seuil (facultatif)</h3>
+        <p class="mute" style="margin:4px 0 10px">La plus précise. Garmin l'affiche si ta montre la calcule (Seuil lactique). Sinon, test : 30${NB}min seul à fond régulier, FC moyenne des 20 dernières minutes.</p>
+        <label class="field"><span>FC au seuil (bpm)</span><input class="f" id="zf-lthr" type="number" inputmode="numeric" value="${esc(p.lthr)}" placeholder="laisser vide si inconnue"></label></div>
+      <div id="zf-err"></div>
+      <button class="btn" onclick="App.saveZones()">Calculer mes zones</button>
+      <button class="btn ghost" onclick="App.planTab('plan')">Annuler</button></section>`;
+  };
+
+  function goalVal(g) {
+    const u = (GOAL_FIELDS[g.type] || GOAL_FIELDS.autre)[5], f = x => x ? esc(x) + (u ? NB + u : '') : '';
+    const d = g.type === 'chrono' && g.dist ? distName(g.dist) + ' · ' : '';
+    return d + (g.current ? f(g.current) + ' → ' : '') + f(g.target);
+  }
   function coursesHtml(p) {
     const t = today();
     const races = [...(p.races || [])].sort((a, b) => a.date.localeCompare(b.date));
@@ -344,7 +399,7 @@ const App = (() => {
       <p class="mute" style="margin-top:8px">Le plan vise la prochaine course de priorité A (sinon la plus proche). Les courses B et C sont intégrées comme courses de préparation.</p>
       <h2>Objectifs</h2>`;
     const goals = p.goals || [];
-    html += goals.length ? `<div class="card" style="padding:4px 16px">${goals.map(g => `<div class="ex" onclick="App.editGoal('${g.id}')" style="cursor:pointer"><span>${(GOAL_TYPES[g.type] || GOAL_TYPES.autre)[0]} ${esc(g.label)}</span><span class="mute">${g.current ? esc(g.current) + ' → ' : ''}${esc(g.target)}</span></div>`).join('')}</div>` : '';
+    html += goals.length ? `<div class="card" style="padding:4px 16px">${goals.map(g => `<div class="ex" onclick="App.editGoal('${g.id}')" style="cursor:pointer"><span>${(GOAL_TYPES[g.type] || GOAL_TYPES.autre)[0]} ${esc(g.label)}</span><span class="mute">${goalVal(g)}</span></div>`).join('')}</div>` : '';
     html += `<button class="btn ghost" onclick="App.editGoal(null)">+ Ajouter un objectif</button>`;
     return html;
   }
@@ -373,12 +428,15 @@ const App = (() => {
 
   V.goalForm = p => {
     const g = (p.goals || []).find(x => x.id === formId) || { type: 'chrono' };
+    const F = GOAL_FIELDS[g.type] || GOAL_FIELDS.autre;
+    const cur = g.current || (!formId && g.type === 'poids' && p.weight ? p.weight : '');
     return `<section class="wrap"><h1>${formId ? 'Modifier l\'objectif' : 'Nouvel objectif'}</h1>
-      <label class="field" style="margin-top:16px"><span>Type</span><select class="f" id="gf-type">${Object.entries(GOAL_TYPES).map(([k, [e, l]]) => `<option value="${k}" ${g.type === k ? 'selected' : ''}>${e} ${l}</option>`).join('')}</select></label>
-      <label class="field"><span>Intitulé *</span><input class="f" id="gf-label" value="${esc(g.label)}" placeholder="ex. Semi en moins de 1 h 45" maxlength="60"></label>
+      <label class="field" style="margin-top:16px"><span>Type</span><select class="f" id="gf-type" onchange="App.goalType()">${Object.entries(GOAL_TYPES).map(([k, [e, l]]) => `<option value="${k}" ${g.type === k ? 'selected' : ''}>${e} ${l}</option>`).join('')}</select></label>
+      <label class="field"><span>Intitulé *</span><input class="f" id="gf-label" value="${esc(g.label)}" placeholder="${F[0]}" maxlength="60"></label>
+      <label class="field" id="gf-dist-box" ${g.type === 'chrono' ? '' : 'hidden'}><span>Distance</span><select class="f" id="gf-dist">${DISTS.map(([v, l]) => `<option value="${v}" ${+(g.dist || 21.1) === +v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <div class="row">
-        <label class="field"><span>Valeur actuelle</span><input class="f" id="gf-current" value="${esc(g.current)}" placeholder="ex. 76,5 kg"></label>
-        <label class="field"><span>Cible</span><input class="f" id="gf-target" value="${esc(g.target)}" placeholder="ex. 74 kg"></label>
+        <label class="field"><span id="gf-cur-l">${F[1]}</span><input class="f" id="gf-current" value="${esc(cur)}" placeholder="${F[3]}" inputmode="${g.type === 'chrono' || g.type === 'autre' ? 'text' : 'decimal'}"></label>
+        <label class="field"><span id="gf-tgt-l">${F[2]}</span><input class="f" id="gf-target" value="${esc(g.target)}" placeholder="${F[4]}" inputmode="${g.type === 'chrono' || g.type === 'autre' ? 'text' : 'decimal'}"></label>
       </div>
       <div id="gf-err"></div>
       <button class="btn" onclick="App.saveGoal()">Enregistrer</button>
@@ -389,6 +447,19 @@ const App = (() => {
   // ---- Données Garmin ----
   const SPORTS = { course: ['🏃', 'Course'], velo: ['🚴', 'Vélo'], natation: ['🏊', 'Natation'], marche: ['🚶', 'Marche'], renfo: ['💪', 'Renfo'], autre: ['⚡', 'Autre'] };
   const durTxt = s => { s = Math.round(s || 0); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return h ? `${h}:${String(m).padStart(2, '0')}:${String(x).padStart(2, '0')}` : `${m}:${String(x).padStart(2, '0')}`; };
+  const KINDS = { ef: 'Footing', quality: 'Fractionné / piste', tempo: 'Tempo / seuil', long: 'Sortie longue', race: 'Compétition', autre: 'Autre' };
+  const RPE = ['', 'Très facile', 'Facile', 'Facile', 'Modéré', 'Modéré', 'Soutenu', 'Difficile', 'Très difficile', 'Épuisant', 'Maximal'];
+  // Type de séance deviné pour une activité importée
+  function guessKind(a) {
+    const t = (a.title || '').toLowerCase();
+    if (/piste|fraction|interval|vma|x\s*\d+\s*m|\d+\s*x\s*\d+|club|athl/.test(t)) return 'quality';
+    if (/seuil|tempo|threshold/.test(t)) return 'tempo';
+    if (/course|marathon|semi|10 ?km|trail|race/.test(t) && !/course à pied/.test(t)) return 'race';
+    if ((a.sec || 0) >= 75 * 60) return 'long';
+    if (+a.te >= 3.8) return 'quality';
+    return 'ef';
+  }
+  const kindTag = a => a.kind && KINDS[a.kind] ? `<span class="tag ${a.kind === 'quality' || a.kind === 'tempo' ? 't-orange' : a.kind === 'race' ? 't-red' : 't-lime'}">${KINDS[a.kind]}</span>` : '';
   const actTitle = a => a.title || `${SPORTS[a.sport] ? SPORTS[a.sport][1] : 'Activité'}`;
 
   function actRows(a, p) {
@@ -401,8 +472,10 @@ const App = (() => {
     if (a.ascent) rows.push(['Dénivelé +', num(a.ascent, 0) + NB + 'm']);
     if (a.te) rows.push(['Effet d\'entraînement', num(a.te) + ' aérobie']);
     if (a.cal) rows.push(['Calories', num(a.cal, 0) + NB + 'kcal']);
+    if (a.rpe) rows.push(['Ressenti', `${a.rpe}/10 · ${RPE[a.rpe]}`]);
     rows.push(['Charge (TRIMP)', String(Metrics.load(a, p))]);
-    return `<table class="paces">${rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('')}</table>`;
+    return `${a.kind ? `<div style="margin-bottom:6px">${kindTag(a)}</div>` : ''}<table class="paces">${rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('')}</table>
+      ${a.notes ? `<p style="margin-top:8px;white-space:pre-line"><b>Contenu :</b> ${esc(a.notes)}</p>` : ''}`;
   }
   function zoneBar(split) {
     const col = ['#8b96a5', 'var(--lime)', 'var(--yellow)', 'var(--orange)', 'var(--red)'];
@@ -414,12 +487,44 @@ const App = (() => {
     let html = actRows(a, p);
     const split = Metrics.zoneSplit(a, p);
     if (split) html += `<h3 style="font-size:15px;margin-top:12px">Temps par zone cardio</h3>${zoneBar(split)}`;
-    if (s && Metrics.isRun(a)) {
+    const planned = s ? chosenSession(p, plan, a.date) : null;
+    const swapped = planned && a.kind && ({ quality: 'quality', tempo: 'quality', race: 'race', long: 'long', ef: 'ef' }[a.kind] || 'x') !== planned.type && !(a.kind === 'ef' && planned.type === 'long');
+    if (planned && Metrics.isRun(a) && swapped && planned.type !== 'rest') html += `<div class="alert" style="margin:12px 0 0">🔁 Séance remplacée : ${esc(KINDS[a.kind])} au lieu de « ${esc(planned.title)} » prévu. Elle compte dans ta charge ; garde 48${NB}h entre deux séances intenses.</div>`;
+    else if (s && Metrics.isRun(a)) {
       const cf = Metrics.conformity(a, chosenSession(p, plan, a.date), p);
       if (cf) html += `<div class="alert" style="margin:12px 0 0;${cf.ok ? 'background:rgba(198,255,61,.08);border-color:rgba(198,255,61,.35)' : ''}">${cf.ok ? '✅ Séance conforme au plan' : '⚠️ Écart avec la séance prévue'} · <b>${esc(chosenSession(p, plan, a.date).title)}</b><br>${cf.lines.map(esc).join('<br>')}</div>`;
     }
     return html;
   }
+
+  // Saisie manuelle d'une séance réalisée (séance de club, bloc piste, sortie sans montre)
+  V.actForm = p => {
+    const plan = getPlan(p), t = today();
+    return `<section class="wrap"><h1>Séance réalisée</h1>
+      <p class="mute" style="margin:4px 0 14px">Tu as un fichier ou une capture Garmin de la séance ? Importe-le plutôt depuis l'écran précédent : tu pourras ensuite préciser le type de séance.</p>
+      <div class="row">
+        <label class="field"><span>Date *</span><input class="f" id="af-date" type="date" value="${t}" max="${t}"></label>
+        <label class="field"><span>Sport</span><select class="f" id="af-sport" onchange="document.getElementById('af-kind-box').hidden=this.value!=='course'">${Object.entries(SPORTS).map(([k, [e, l]]) => `<option value="${k}">${e} ${l}</option>`).join('')}</select></label>
+      </div>
+      <label class="field" id="af-kind-box"><span>Type de séance</span><select class="f" id="af-kind">${Object.entries(KINDS).map(([k, l]) => `<option value="${k}" ${k === 'quality' ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="field"><span>Titre</span><input class="f" id="af-title" maxlength="60" placeholder="ex. Séance club piste"></label>
+      <label class="field"><span>Contenu de la séance</span><textarea class="f" id="af-notes" rows="3" placeholder="ex. Échauffement 20 min, 10 × 400 m en 1:45 récup 1 min, retour au calme 10 min"></textarea></label>
+      <div class="row">
+        <label class="field"><span>Durée totale *</span><input class="f" id="af-dur" placeholder="1:15:00 ou 55:00"></label>
+        <label class="field"><span>Distance (km)</span><input class="f" id="af-km" type="number" step="0.01" inputmode="decimal"></label>
+      </div>
+      <div class="row">
+        <label class="field"><span>FC moyenne</span><input class="f" id="af-hr" type="number" inputmode="numeric"></label>
+        <label class="field"><span>FC max</span><input class="f" id="af-hrmax" type="number" inputmode="numeric"></label>
+      </div>
+      <p class="mute" style="margin-bottom:6px">Ressenti de l'effort (1 = très facile, 10 = maximal)</p>
+      <div class="chips" id="af-rpe" style="margin-bottom:6px">${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => `<span class="chip ${n === 7 ? 'on' : ''}" data-v="${n}" onclick="this.parentNode.querySelectorAll('.chip').forEach(c=>c.classList.toggle('on',c===this))">${n}</span>`).join('')}</div>
+      <p class="mute" style="margin-bottom:14px">Sans FC, la charge d'entraînement est estimée à partir de la durée et du ressenti.</p>
+      ${plan ? `<label class="check"><input type="checkbox" id="af-done" checked> Valider la séance prévue ce jour-là dans le plan</label>` : ''}
+      <div id="af-err"></div>
+      <button class="btn" onclick="App.saveAct()">Enregistrer</button>
+      <button class="btn ghost" onclick="App.dataTab('import')">Annuler</button></section>`;
+  };
 
   V.donnees = p => {
     const tabs = [['import', 'Importer'], ['suivi', 'Suivi'], ['histo', 'Historique']];
@@ -437,7 +542,12 @@ const App = (() => {
       } else {
         html += pending.items.slice(0, 6).map(a => `<div class="ex"><span>${(SPORTS[a.sport] || SPORTS.autre)[0]} ${dShort(a.date)} · ${esc(actTitle(a))}</span><span class="mute">${a.km ? kmTxt(a.km) + ' · ' : ''}${durTxt(a.sec)}</span></div>`).join('');
         if (pending.items.length > 6) html += `<p class="mute" style="margin-top:6px">… et ${pending.items.length - 6} autres</p>`;
-        if (pending.items.length === 1) html += `<div style="margin-top:10px">${actRows(pending.items[0], p)}</div>`;
+        if (pending.items.length === 1) {
+          const a = pending.items[0];
+          html += `<div style="margin-top:10px">${actRows(a, p)}</div>`;
+          if (Metrics.isRun(a)) html += `<label class="field" style="margin-top:12px"><span>Type de séance</span><select class="f" id="pi-kind">${Object.entries(KINDS).map(([k, l]) => `<option value="${k}" ${guessKind(a) === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+            <label class="field"><span>Contenu de la séance (facultatif)</span><textarea class="f" id="pi-notes" rows="2" placeholder="ex. Séance club : 10 × 400 m en 1:45, récup 1 min">${esc(a.notes)}</textarea></label>`;
+        }
       }
       const can = pending.health || pending.items.length;
       html += `<div class="row" style="margin-top:14px">${can ? `<button class="btn" onclick="App.confirmImport()">Enregistrer</button>` : ''}<button class="btn ghost" onclick="App.cancelImport()">Annuler</button></div></div>`;
@@ -456,6 +566,11 @@ const App = (() => {
         <button class="btn sm ghost" onclick="document.getElementById('in-cap').click()">Ajouter une capture</button>
         <input type="file" id="in-cap" accept="image/*" hidden onchange="App.importCapture(this.files[0]);this.value=''">`
         : `<p class="mute" style="margin:4px 0 12px">Nécessite une clé API Claude (facultatif).<br>À renseigner dans l'écran des profils.</p><button class="btn sm ghost" onclick="App.go('profils')">Configurer</button>`}
+      </div>
+      <div class="drop">
+        <div class="ic">✍️</div><h3>Séance faite sans fichier</h3>
+        <p class="mute" style="margin:4px 0 12px">Séance de club, bloc piste, sortie sans montre…<br>Saisis-la à la main : elle compte dans ta charge et ton plan</p>
+        <button class="btn sm ghost" onclick="App.editAct()">Saisir une séance</button>
       </div>
       <div class="card"><h3>Comment exporter depuis Garmin${NB}?</h3>
         <div class="mute" style="margin-top:6px;line-height:1.6">
@@ -550,7 +665,7 @@ const App = (() => {
     let html = `<p class="mute" style="margin-bottom:10px">${acts.length} activité${acts.length > 1 ? 's' : ''} · touche une ligne pour le détail</p><div class="card" style="padding:4px 16px">`;
     for (const a of shown) {
       const open = openAct === a.id;
-      html += `<div class="ex" onclick="App.toggleAct('${a.id}')" style="cursor:pointer"><span>${(SPORTS[a.sport] || SPORTS.autre)[0]} ${esc(actTitle(a))}<br><span class="mute">${dShort(a.date)} · ${esc(a.source)}</span></span>
+      html += `<div class="ex" onclick="App.toggleAct('${a.id}')" style="cursor:pointer"><span>${(SPORTS[a.sport] || SPORTS.autre)[0]} ${esc(actTitle(a))}<br><span class="mute">${dShort(a.date)} · ${a.kind ? KINDS[a.kind] + ' · ' : ''}${esc(a.source)}</span></span>
         <span style="text-align:right">${a.km ? kmTxt(a.km) : ''}<br><span class="mute">${durTxt(a.sec)}${a.km && a.sec && a.sport === 'course' ? ' · ' + Plan.fmtPace(a.sec / a.km) : ''}</span></span></div>`;
       if (open) html += `<div style="padding:4px 0 12px">${actDetail(a, p)}<button class="btn danger sm" style="margin-top:10px" onclick="App.deleteAct('${a.id}')">Supprimer</button></div>`;
     }
@@ -568,7 +683,7 @@ const App = (() => {
     let yesterday = plan ? Plan.sessionOn(plan, yst) : null;
     const yRuns = (p.activities || []).filter(a => a.date === yst && Metrics.isRun(a));
     if (yesterday && !(p.done || {})[yst] && !yRuns.length) yesterday = null;
-    if (!yesterday && yRuns.length) { const sec = yRuns.reduce((x, a) => x + (a.sec || 0), 0); yesterday = { type: sec >= 75 * 60 ? 'long' : 'ef' }; }
+    if (!yesterday && yRuns.length) { const sec = yRuns.reduce((x, a) => x + (a.sec || 0), 0); const q = yRuns.find(a => ['quality', 'tempo', 'race'].includes(a.kind)); yesterday = { type: q ? (q.kind === 'race' ? 'race' : 'quality') : sec >= 75 * 60 ? 'long' : 'ef' }; }
     const past = (p.races || []).filter(r => r.date < t).sort((a, b) => b.date.localeCompare(a.date))[0];
     const lastRace = past && Plan.diff(past.date, t) <= 30 ? { race: past, days: Plan.diff(past.date, t) } : null;
     const c = (p.checks || {})[t];
@@ -679,7 +794,7 @@ const App = (() => {
     av.textContent = p ? initial(p.name) : '?';
     av.style.borderColor = p ? p.color : 'var(--orange)';
     if (!p && !['profils', 'profilForm'].includes(screen)) screen = 'profils';
-    const navKey = { raceForm: 'plan', goalForm: 'plan', timer: 'conseils' }[screen] || screen;
+    const navKey = { raceForm: 'plan', goalForm: 'plan', zonesForm: 'plan', actForm: 'donnees', timer: 'conseils' }[screen] || screen;
     document.body.classList.toggle('focus', screen === 'timer');
     document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.s === navKey));
     $('#view').innerHTML = (V[screen] || V.accueil)(p);
@@ -696,11 +811,11 @@ const App = (() => {
     const name = val('pf-name');
     const days = [...document.querySelectorAll('#pf-days .chip.on')].map(c => +c.dataset.d);
     const err = !name ? 'Indique un prénom ou un surnom.' : !days.length ? 'Choisis au moins un jour d\'entraînement.' :
-      (val('pf-refTime') && !Plan.parseTime(val('pf-refTime'))) ? 'Temps de référence illisible : utilise le format 52:30 ou 1:48:00.' : '';
+      (val('pf-refTime') && !Plan.plausible(Plan.parseRaceTime(val('pf-refTime'), +val('pf-refDist')), +val('pf-refDist'))) ? 'Temps de référence illisible ou impossible pour cette distance : écris 52:30 (min:s) ou 2:15:00 (h:min:s).' : '';
     if (err) { $('#pf-err').innerHTML = `<p class="err">${err}</p>`; return; }
     let p = S.profiles.find(x => x.id === formId);
     if (!p) { p = { id: uid(), races: [], goals: [], checks: {}, done: {}, color: COLORS[S.profiles.length % COLORS.length] }; S.profiles.push(p); }
-    Object.assign(p, { name, age: val('pf-age'), weight: val('pf-weight'), level: val('pf-level'), refDist: val('pf-refDist'), refTime: val('pf-refTime'),
+    Object.assign(p, { name, age: val('pf-age'), weight: val('pf-weight'), level: val('pf-level'), refDist: val('pf-refDist'), refTime: val('pf-refTime') ? Plan.normTime(val('pf-refTime'), +val('pf-refDist')) : '',
       weeklyKm: val('pf-weeklyKm'), fcMax: val('pf-fcMax'), fcRepos: val('pf-fcRepos'), hrvBase: val('pf-hrvBase'), days, longDay: +val('pf-longDay') });
     S.activeId = p.id; openWeek = null;
     save(); toast(formId ? 'Profil enregistré' : 'Profil créé'); go('accueil');
@@ -721,13 +836,13 @@ const App = (() => {
     const distance = +String(val('rf-km')).replace(',', '.') || +val('rf-dist');
     const tt = val('rf-time');
     const err = !name ? 'Indique le nom de la course.' : !/^\d{4}-\d{2}-\d{2}$/.test(date) ? 'Indique la date de la course.' :
-      !(distance > 0) ? 'Indique une distance.' : (tt && !Plan.parseTime(tt)) ? 'Temps visé illisible : utilise le format 1:45:00 ou 50:00.' : '';
+      !(distance > 0) ? 'Indique une distance.' : (tt && !Plan.plausible(Plan.parseRaceTime(tt, distance), distance)) ? 'Temps visé illisible ou impossible pour cette distance : écris 50:00 (min:s) ou 1:45:00 (h:min:s).' : '';
     if (err) { $('#rf-err').innerHTML = `<p class="err">${err}</p>`; return; }
     p.races = p.races || [];
     let r = p.races.find(x => x.id === formId);
     if (!r) { r = { id: uid() }; p.races.push(r); }
     if (r.date !== date || r.priority !== val('rf-prio')) delete r.planStart;
-    Object.assign(r, { name, date, distance, elevation: val('rf-elev'), priority: val('rf-prio'), targetTime: tt });
+    Object.assign(r, { name, date, distance, elevation: val('rf-elev'), priority: val('rf-prio'), targetTime: tt ? Plan.normTime(tt, distance) : '' });
     openWeek = null; save(); toast('Course enregistrée'); planTab = 'courses'; go('plan');
   }
   function deleteRace(id) {
@@ -736,18 +851,46 @@ const App = (() => {
     p.races = p.races.filter(x => x.id !== id); openWeek = null; save(); planTab = 'courses'; go('plan');
   }
   function editGoal(id) { formId = id; go('goalForm'); }
+  function goalType() {
+    const t = val('gf-type'), F = GOAL_FIELDS[t] || GOAL_FIELDS.autre, p = prof();
+    $('#gf-label').placeholder = F[0]; $('#gf-cur-l').textContent = F[1]; $('#gf-tgt-l').textContent = F[2];
+    $('#gf-current').placeholder = F[3]; $('#gf-target').placeholder = F[4];
+    $('#gf-dist-box').hidden = t !== 'chrono';
+    const im = t === 'chrono' || t === 'autre' ? 'text' : 'decimal';
+    $('#gf-current').inputMode = im; $('#gf-target').inputMode = im;
+    // Les valeurs saisies pour un autre type n'ont plus de sens : on les vide
+    $('#gf-current').value = t === 'poids' && p.weight ? p.weight : ''; $('#gf-target').value = '';
+  }
   function saveGoal() {
-    const p = prof(), label = val('gf-label');
-    if (!label) { $('#gf-err').innerHTML = '<p class="err">Indique un intitulé.</p>'; return; }
+    const p = prof(), label = val('gf-label'), type = val('gf-type');
+    let current = val('gf-current'), target = val('gf-target');
+    const dist = +val('gf-dist'), numOk = x => !x || isFinite(+String(x).replace(',', '.'));
+    let err = !label ? 'Indique un intitulé.' : '';
+    if (!err && type === 'chrono') {
+      for (const x of [current, target]) if (x && !Plan.plausible(Plan.parseRaceTime(x, dist), dist)) err = 'Temps illisible ou impossible pour cette distance : écris 52:30 (min:s) ou 1:59:59 (h:min:s).';
+      if (!err) { current = current && Plan.normTime(current, dist); target = target && Plan.normTime(target, dist); }
+    } else if (!err && (type === 'poids' || type === 'regularite') && !(numOk(current) && numOk(target))) err = 'Indique des nombres (ex. 74 ou 76,5).';
+    if (err) { $('#gf-err').innerHTML = `<p class="err">${err}</p>`; return; }
+    if (type === 'poids') { current = current.replace('.', ','); target = target.replace('.', ','); }
     p.goals = p.goals || [];
     let g = p.goals.find(x => x.id === formId);
     if (!g) { g = { id: uid() }; p.goals.push(g); }
-    Object.assign(g, { type: val('gf-type'), label, current: val('gf-current'), target: val('gf-target') });
+    Object.assign(g, { type, label, current, target, dist: type === 'chrono' ? dist : undefined });
     save(); toast('Objectif enregistré'); planTab = 'courses'; go('plan');
   }
   function deleteGoal(id) {
     const p = prof(); if (!confirm('Supprimer cet objectif ?')) return;
     p.goals = p.goals.filter(x => x.id !== id); save(); planTab = 'courses'; go('plan');
+  }
+  function saveZones() {
+    const p = prof(), mx = +val('zf-max'), rs = +val('zf-rest'), lt = +val('zf-lthr');
+    const err = mx && (mx < 120 || mx > 230) ? 'FC max entre 120 et 230 bpm.' : rs && (rs < 30 || rs > 100) ? 'FC repos entre 30 et 100 bpm.' :
+      lt && (lt < 100 || lt > 220 || (mx && lt >= mx)) ? 'FC au seuil entre 100 et 220 bpm, et inférieure à la FC max.' : mx && rs && rs >= mx - 40 ? 'FC repos trop proche de la FC max : vérifie tes valeurs.' :
+      !mx && !lt ? 'Indique au moins ta FC max (ou ta FC au seuil).' : '';
+    if (err) { $('#zf-err').innerHTML = `<p class="err">${err}</p>`; return; }
+    Object.assign(p, { fcMax: mx ? String(mx) : '', fcRepos: rs ? String(rs) : '', lthr: lt ? String(lt) : '' });
+    save(); toast('Zones cardio enregistrées'); planTab = 'plan'; go('plan');
+    setTimeout(() => { const z = [...document.querySelectorAll('h3')].find(h => h.textContent === 'Zones cardio'); if (z) z.scrollIntoView({ block: 'start' }); }, 50);
   }
   function restartPlan() {
     const p = prof(), r = Plan.targetRace(p, today());
@@ -832,6 +975,8 @@ const App = (() => {
       toast('Données santé enregistrées');
     } else {
       p.activities = p.activities || []; p.done = p.done || {};
+      if (pending.items.length === 1 && document.getElementById('pi-kind')) { pending.items[0].kind = val('pi-kind'); pending.items[0].notes = val('pi-notes') || undefined; }
+      else for (const a of pending.items) if (Metrics.isRun(a) && !a.kind) a.kind = guessKind(a);
       let linked = 0;
       for (const a of pending.items) {
         let hs = a.hrSamples;
@@ -846,6 +991,24 @@ const App = (() => {
     pending = null; save(); render(); window.scrollTo(0, 0);
   }
   function cancelImport() { pending = null; render(); }
+  function editAct() { go('actForm'); }
+  function saveAct() {
+    const p = prof(), date = val('af-date'), sport = val('af-sport');
+    const km = +String(val('af-km')).replace(',', '.') || 0, sec = sport === 'course' && km ? Plan.parseRaceTime(val('af-dur'), km) : Plan.parseTime(val('af-dur'));
+    const rpeEl = document.querySelector('#af-rpe .chip.on'), rpe = rpeEl ? +rpeEl.dataset.v : null;
+    const hr = +val('af-hr') || null, hrMax = +val('af-hrmax') || null;
+    const err = !/^\d{4}-\d{2}-\d{2}$/.test(date) ? 'Indique la date.' : date > today() ? 'La date ne peut pas être dans le futur.' :
+      !sec ? 'Indique la durée (ex. 1:15:00 ou 55:00).' : (km && sport === 'course' && (sec / km < 150 || sec / km > 900)) ? 'Durée et distance incohérentes : vérifie le format (1:15:00 = 1 h 15).' :
+      (hr && (hr < 60 || hr > 230)) || (hrMax && (hrMax < 80 || hrMax > 230)) ? 'FC hors limites (60 à 230 bpm).' : '';
+    if (err) { $('#af-err').innerHTML = `<p class="err">${err}</p>`; return; }
+    const a = { id: uid(), date, start: date + 'T12:00:00', sport, sec, km: km || 0, avgHr: hr, maxHr: hrMax, rpe,
+      title: val('af-title') || (sport === 'course' ? KINDS[val('af-kind')] : SPORTS[sport][1]), notes: val('af-notes') || undefined,
+      kind: sport === 'course' ? val('af-kind') : undefined, source: 'Saisie manuelle' };
+    p.activities = p.activities || []; p.activities.push(a);
+    const chk = document.getElementById('af-done');
+    if (chk && chk.checked) { p.done = p.done || {}; p.done[date] = true; }
+    openAct = a.id; dataTab = 'histo'; save(); toast('Séance enregistrée 💪'); go('donnees');
+  }
   function toggleAct(id) { openAct = openAct === id ? null : id; render(); }
   function deleteAct(id) {
     const p = prof(); if (!confirm('Supprimer cette activité ?')) return;
@@ -930,8 +1093,8 @@ const App = (() => {
   }
   document.addEventListener('DOMContentLoaded', init);
 
-  return { go, select, editProfile, saveProfile, deleteProfile, editRace, saveRace, deleteRace, editGoal, saveGoal, deleteGoal, restartPlan,
+  return { go, select, editProfile, saveProfile, deleteProfile, editRace, saveRace, deleteRace, editGoal, saveGoal, deleteGoal, goalType, restartPlan,
     togPain, analyse, choose, redo, cancelRedo, toggleDone, planTab: setPlanTab, toggleWeek, openWeekOf, exportData, importData,
-    dataTab: setDataTab, importFiles, dropFile, importCapture, confirmImport, cancelImport, toggleAct, deleteAct, moreHist, saveApiKey, clearApiKey,
+    dataTab: setDataTab, importFiles, dropFile, importCapture, confirmImport, cancelImport, editAct, saveAct, saveZones, toggleAct, deleteAct, moreHist, saveApiKey, clearApiKey,
     conseilTab: setConseilTab, toggleEx, startRenfo, timerPause, timerSkip, timerQuit };
 })();

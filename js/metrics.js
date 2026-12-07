@@ -6,11 +6,13 @@ const Metrics = (() => {
   function load(a, p) {
     const min = (a.sec || 0) / 60;
     if (!min) return 0;
-    const max = +p.fcMax, rest = +p.fcRepos || 60;
+    const h = Plan.hrInfo(p), max = h.max, rest = h.rest;
     if (a.avgHr && max > rest) {
       const r = Math.max(0, Math.min(1, (a.avgHr - rest) / (max - rest)));
       return Math.round(min * r * 0.64 * Math.exp(1.92 * r));
     }
+    // Sans FC : charge estimée à partir du ressenti (RPE 1 à 10), si saisi
+    if (+a.rpe) return Math.round(min * +a.rpe * 0.28);
     const k = { course: 1.4, velo: 1.0, natation: 1.1, marche: 0.5, renfo: 0.9 }[a.sport] ?? 0.8;
     return Math.round(min * k);
   }
