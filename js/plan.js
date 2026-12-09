@@ -105,82 +105,137 @@ const Plan = (() => {
   const efMin = (k, ctx) => k * (ctx.pc.ef[0] + ctx.pc.ef[1]) / 2 / 60;
 
   // ---- Constructeurs de séances ----
-  function ef(date, k, ctx, title = 'Footing') {
-    k = r5(k); const min = efMin(k, ctx);
-    return { date, type: 'ef', title, km: k, min, zone: 'Z2',
-      blocks: [{ t: 'Footing en endurance', d: `${fmtMin(min)} · ${efTxt(ctx)} · ${zTxt(ctx, 'Z2')}`, c: 'ef' },
-               { t: 'Repère', d: 'Allure où tu peux parler en phrases complètes', c: 'cool' }] };
+  // Chaque séance contient ses étapes (steps) : { t, c: warm|work|cool|race|renfo, sec, lines: [[libellé, valeur]], segs: [[sec, couleur]], extra }
+  // extra = étape hors total (ex. échauffement avant une course).
+  const step = (t, c, sec, lines, o = {}) => ({ t, c, sec, lines, ...o });
+  const stepsSec = steps => steps.reduce((x, s) => x + (s.extra ? 0 : s.sec), 0);
+  const efLines = ctx => [['Allure', efTxt(ctx)], ['Intensité', zTxt(ctx, 'Z2')], ['Sensation', ZONE_INFO.Z2.feel]];
+  const repLbl = x => x.km ? (x.km < 1 ? `${Math.round(x.km * 1000)}${NB}m` : km(x.km)) : secLbl(x.sec);
+  const secLbl = s => s < 60 ? `${s}${NB}s` : s % 60 ? `${Math.floor(s / 60)}${NB}min${NB}${s % 60}` : `${s / 60}${NB}min`;
+  function strides(n, s, rec) {
+    const segs = []; for (let i = 0; i < n; i++) segs.push([s, 'work'], [rec, 'rec']);
+    return step(`${n} accélérations de ${s}${NB}s`, 'warm', n * (s + rec), [
+      ['Comment', 'Accélère progressivement jusqu\'à une allure vive, sans sprinter'],
+      ['Entre deux', `${rec}${NB}s de trot ou de marche`]], { segs });
+  }
+  function ef(date, k, ctx, title = 'Footing', variant = '') {
+    k = r5(k); let min = efMin(k, ctx);
+    let steps;
+    const total = min * 60;
+    if (variant === 'deblocage') {
+      steps = [step('Footing très facile', 'warm', 900, efLines(ctx)), strides(3, 15, 45),
+        step('Retour au calme', 'cool', 300, [['Comment', 'Trottine ou marche, puis arrête-toi : le but est de rester frais']])];
+      min = stepsSec(steps) / 60;
+    } else {
+      const w = Math.min(600, Math.round(total * .25 / 60) * 60), st = variant === 'droites' ? strides(4, 20, 40) : null;
+      const c = 300, main = Math.max(300, Math.round((total - w - c - (st ? st.sec : 0)) / 60) * 60);
+      steps = [step('Mise en route', 'warm', w, [['Allure', `${fmtPace(ctx.pc.recup)} ou plus lent`], ['Comment', 'Pars très doucement, laisse le corps chauffer']]),
+        step('Footing en endurance', 'ef', main, efLines(ctx)), ...(st ? [st] : []),
+        step('Retour au calme', 'cool', c, [['Comment', 'Ralentis progressivement, termine en marchant']])];
+      min = stepsSec(steps) / 60;
+    }
+    return { date, type: 'ef', title, km: k, min, zone: 'Z2', steps, terms: ['ef', 'zone', ...(variant ? ['acc'] : [])],
+      goal: variant === 'deblocage' ? 'Réveiller les jambes la veille de la course, sans te fatiguer.' : 'Construire ton endurance de base en restant facile. C\'est la séance qui te permet d\'encaisser toutes les autres.',
+      blocks: [] };
   }
   function long(date, k, ctx, phase, dist) {
-    k = r5(k); const min = efMin(k, ctx);
-    const blocks = [];
-    if ((phase === 'specifique') && dist >= 15) {
+    k = r5(k);
+    const pEf = (ctx.pc.ef[0] + ctx.pc.ef[1]) / 2, total = efMin(k, ctx) * 60, round = x => Math.round(x / 60) * 60;
+    const start = step('Mise en route', 'warm', 600, [['Allure', `${fmtPace(ctx.pc.recup)} ou plus lent`], ['Comment', 'Pars vraiment lentement, la sortie est longue']]);
+    const cool = step('Retour au calme', 'cool', 300, [['Comment', 'Marche, bois, puis mange une collation dans l\'heure']]);
+    const mk = (main, o) => { const steps = [start, ...main, cool], min = stepsSec(steps) / 60;
+      if (min > 60) steps.splice(steps.length - 1, 0, step('Boire et manger pendant la sortie', 'info', 0, [['Eau', 'Quelques gorgées toutes les 15 à 20 minutes'], ...(min > 75 ? [['Énergie', 'Un gel ou des fruits secs après 45 min, puis toutes les 30 à 40 min']] : [])]));
+      return { date, type: 'long', km: k, min, steps, blocks: [], ...o }; };
+    if (phase === 'specifique' && dist >= 15) {
       const rp = r5(Math.min(k * 0.3, dist >= 40 ? 12 : 6));
-      blocks.push({ t: 'Début en endurance', d: `${km(k - rp)} · ${efTxt(ctx)} · ${zTxt(ctx, 'Z2')}`, c: 'ef' });
-      blocks.push({ t: 'Fin à allure course', d: `${km(rp)} à ${fmtPace(ctx.pc.race)}`, c: 'q' });
-      return { date, type: 'long', title: 'Sortie longue avec allure course', km: k, min, zone: 'Z2 → Z3', blocks };
+      const efSec = Math.max(300, round((k - rp) * pEf - 900));
+      return mk([step('Course en endurance', 'ef', efSec, efLines(ctx)),
+        step(`${km(rp)} à ton allure de course`, 'work', round(rp * ctx.pc.race), [['Allure', fmtPace(ctx.pc.race)], ['Comment', 'Cale-toi sur l\'allure de ton objectif, sans la dépasser']])],
+        { title: 'Sortie longue avec allure course', zone: 'Z2 → Z3', terms: ['ef', 'course', 'zone'], goal: 'Apprendre à tenir ton allure de course avec des jambes déjà fatiguées.' });
     }
     if (phase === 'seuil') {
-      blocks.push({ t: 'Endurance', d: `${km(k)} · ${efTxt(ctx)} · ${zTxt(ctx, 'Z2')}`, c: 'ef' });
-      blocks.push({ t: 'Finir un peu plus vite', d: 'Les 15 dernières minutes en ' + zTxt(ctx, 'Z3'), c: 'q' });
-      return { date, type: 'long', title: 'Sortie longue progressive', km: k, min, zone: 'Z2 → Z3', blocks };
+      const last = Math.min(900, round(total * .25));
+      return mk([step('Course en endurance', 'ef', Math.max(300, round(total - 900 - last)), efLines(ctx)),
+        step('Fin un peu plus vite', 'work', last, [['Allure', `environ ${fmtPace(ctx.pc.marathon)}`], ['Intensité', zTxt(ctx, 'Z3')], ['Sensation', ZONE_INFO.Z3.feel]])],
+        { title: 'Sortie longue progressive', zone: 'Z2 → Z3', terms: ['ef', 'zone'], goal: 'Développer ton endurance et t\'habituer à accélérer en fin de sortie.' });
     }
-    blocks.push({ t: 'Endurance', d: `${fmtMin(min)} · ${efTxt(ctx)} · ${zTxt(ctx, 'Z2')}`, c: 'ef' });
-    blocks.push({ t: 'Ravitaillement', d: min > 75 ? 'Emporte de l\'eau et un gel ou des fruits secs' : 'Hydrate-toi avant de partir', c: 'cool' });
-    return { date, type: 'long', title: 'Sortie longue', km: k, min, zone: 'Z2', blocks };
+    return mk([step('Course en endurance', 'ef', Math.max(300, round(total - 900)), efLines(ctx))],
+      { title: 'Sortie longue', zone: 'Z2', terms: ['ef', 'zone'], goal: 'Courir longtemps et lentement pour habituer tes muscles, tes tendons et ton cœur à la durée.' });
   }
-  function qualityMain(phase, i, dist, ctx, lvl) {
-    const P = fmtPace, pc = ctx.pc, deb = lvl === 'debutant';
+  // Corps de séance de qualité : parts = répétitions, rec = récupération (s), p = allure (s/km)
+  function qualityDef(phase, i, dist, ctx, lvl) {
+    const pc = ctx.pc, deb = lvl === 'debutant';
+    const rep = (n, x) => Array.from({ length: n }, () => ({ ...x }));
+    const cote = n => ({ parts: rep(n, { sec: 45 }), p: pc.seuil, hidePace: true, z: 'Z4', rec: 75, recTxt: 'redescends en trottinant', how: 'Trouve une côte régulière. Monte à effort soutenu, petits pas, buste droit', goal: 'Renforcer tes jambes et ta foulée, sans le choc de la vitesse sur le plat.', terms: ['cote', 'recup'] });
+    const seuil = { p: pc.seuil, z: 'Z4', recTxt: 'en trottinant', how: 'Allure soutenue mais régulière : tu dois finir en pouvant encore en faire un peu', goal: 'Repousser le moment où l\'effort devient difficile, pour courir vite plus longtemps.', terms: ['seuil', 'recup', 'zone'] };
+    const vma = { p: pc.vma, z: 'Z5', recTxt: 'en trottinant ou en marchant', how: 'Cours vite mais régulier : la dernière répétition au même temps que la première', goal: 'Augmenter ta vitesse maximale et ton souffle.', terms: ['vma', 'recup', 'zone'] };
+    const rz = dist <= 15 ? 'Z4' : dist <= 30 ? 'Z3' : 'Z3';
+    const course = { p: pc.race, z: dist <= 30 ? null : rz, recTxt: 'en trottinant', how: 'Cale-toi exactement sur l\'allure, ni plus vite ni plus lent', goal: 'Mémoriser l\'allure de ta course pour la tenir le jour J.', terms: ['course', 'recup'] };
     let L;
     if (phase === 'foncier') L = [
-      ['Côtes', `${deb ? 6 : 8} × 45${NB}s en côte, retour en trottinant`],
-      ['Fartlek', `${deb ? 8 : 10} × 1${NB}min vite / 1${NB}min lent`],
-      ['Côtes courtes', `${deb ? 8 : 10} × 20${NB}s en côte raide, récupération en marchant`],
-      ['Fartlek pyramide', `1-2-3-2-1${NB}min vite, récupération de même durée`]];
+      { title: 'Côtes', ...cote(deb ? 6 : 8) },
+      { title: 'Fartlek', parts: rep(deb ? 8 : 10, { sec: 60 }), p: pc.seuil, hidePace: true, z: 'Z4', rec: 60, recTxt: 'en trottinant lentement', how: 'Accélère à la sensation, sans regarder la montre : vite mais contrôlé', goal: 'Découvrir les changements de rythme en jouant avec la vitesse.', terms: ['fartlek', 'recup'] },
+      { title: 'Côtes courtes', ...cote(deb ? 8 : 10), parts: rep(deb ? 8 : 10, { sec: 20 }), rec: 60, recTxt: 'redescends en marchant', how: 'Côte raide. Monte de façon puissante, bras actifs, genoux hauts', goal: 'Gagner en force et en puissance dans la foulée.' },
+      { title: 'Fartlek pyramide', parts: [60, 120, 180, 120, 60].map(sec => ({ sec })), fixed: true, p: pc.seuil, hidePace: true, z: 'Z4', rec: 'same', recTxt: 'en trottinant', how: 'Plus c\'est long, moins tu vas vite', goal: 'Apprendre à doser ton effort selon la durée.', terms: ['fartlek', 'recup'] }];
     else if (phase === 'seuil') L = [
-      ['Seuil', `${deb ? 2 : 3} × 8${NB}min à ${P(pc.seuil)} · ${zTxt(ctx, 'Z4')}, récup 2${NB}min`],
-      ['VMA courte', `${deb ? 8 : 10} × 400${NB}m à ${P(pc.vma)}, récup 1${NB}min`],
-      ['Seuil long', `2 × ${deb ? 10 : 12}${NB}min à ${P(pc.seuil)}, récup 3${NB}min`],
-      ['VMA longue', `${deb ? 4 : 6} × 800${NB}m à ${P(pc.vma)}, récup 2${NB}min`]];
+      { title: 'Seuil', ...seuil, parts: rep(deb ? 2 : 3, { sec: 480 }), rec: 120 },
+      { title: 'VMA courte', ...vma, parts: rep(deb ? 8 : 10, { km: .4 }), rec: 60 },
+      { title: 'Seuil long', ...seuil, parts: rep(2, { sec: deb ? 600 : 720 }), rec: 180 },
+      { title: 'VMA longue', ...vma, parts: rep(deb ? 4 : 6, { km: .8 }), rec: 120 }];
     else if (phase === 'specifique') {
-      const a = P(pc.race);
-      if (dist <= 7) L = [['Allure 5 km', `6 × 800${NB}m à ${a}, récup 1${NB}min 30`], ['Allure 5 km', `3 × 1,5${NB}km à ${a}, récup 2${NB}min`]];
-      else if (dist <= 15) L = [['Allure 10 km', `5 × 1${NB}km à ${a}, récup 1${NB}min 30`], ['Allure 10 km', `3 × 2${NB}km à ${a}, récup 2${NB}min`], ['Tempo', `20${NB}min continus à ${a}`]];
-      else if (dist <= 30) L = [['Allure semi', `3 × 3${NB}km à ${a}, récup 2${NB}min`], ['Allure semi', `2 × 5${NB}km à ${a}, récup 3${NB}min`], ['Tempo', `8${NB}km continus à ${a}`]];
-      else L = [['Allure marathon', `3 × 5${NB}km à ${a}, récup 3${NB}min`], ['Allure marathon', `2 × 8${NB}km à ${a}, récup 3${NB}min`], ['Tempo', `12${NB}km continus à ${a}`]];
-    } else L = [['Rappel allure course', `3 × 1${NB}km à ${P(pc.race)}, récup 2${NB}min`]];
+      const s = (title, n, k, rec) => ({ title, ...course, parts: rep(n, { km: k }), rec });
+      if (dist <= 7) L = [s('Allure 5 km', 6, .8, 90), s('Allure 5 km', 3, 1.5, 120)];
+      else if (dist <= 15) L = [s('Allure 10 km', 5, 1, 90), s('Allure 10 km', 3, 2, 120), { ...s('Tempo', 1, 1, 0), parts: [{ sec: 1200 }], terms: ['tempo', 'course'] }];
+      else if (dist <= 30) L = [s('Allure semi', 3, 3, 120), s('Allure semi', 2, 5, 180), { ...s('Tempo', 1, 8, 0), terms: ['tempo', 'course'] }];
+      else L = [s('Allure marathon', 3, 5, 180), s('Allure marathon', 2, 8, 180), { ...s('Tempo', 1, 12, 0), terms: ['tempo', 'course'] }];
+    } else L = [{ title: 'Rappel allure course', ...course, parts: rep(3, { km: 1 }), rec: 120 }];
     return L[i % L.length];
   }
-  function quality(date, k, ctx, phase, i, dist, lvl) {
-    k = r5(k); const [title, main] = qualityMain(phase, i, dist, ctx, lvl);
-    return { date, type: 'quality', title, km: k, min: efMin(k, ctx) * 0.92, zone: phase === 'foncier' ? 'Z3 – Z4' : 'Z4 – Z5',
-      blocks: [{ t: 'Échauffement', d: `15–20${NB}min en endurance + 4 accélérations progressives`, c: 'ef' },
-               { t: 'Corps de séance', d: main, c: 'q' },
-               { t: 'Retour au calme', d: `10${NB}min de footing très lent + étirements légers`, c: 'cool' }] };
+  function quality(date, kmMax, ctx, phase, i, dist, lvl) {
+    const q = qualityDef(phase, i, dist, ctx, lvl), pc = ctx.pc, pEf = (pc.ef[0] + pc.ef[1]) / 2;
+    const recOf = x => q.rec === 'same' ? x.sec : q.rec;
+    const secOf = x => x.sec || x.km * q.p, kmOf = x => x.km || x.sec / q.p;
+    const recs = () => q.parts.slice(0, -1).reduce((s, x) => s + recOf(x), 0);
+    // Échauffement 15 min + accélérations 4 min + retour au calme 10 min
+    const est = () => 900 / pEf + 240 / pc.recup + 600 / pc.recup + q.parts.reduce((s, x) => s + kmOf(x), 0) + recs() / 540;
+    // Adapte le nombre de répétitions (ou la distance continue) au volume de la semaine
+    const n0 = q.parts.length, full = q.parts[0].km;
+    while (!q.fixed && est() > kmMax && q.parts.length > Math.max(2, Math.ceil(n0 / 2))) q.parts.pop();
+    if (full && full > 2 && est() > kmMax) { const n = q.parts.length, cut = r5(Math.max(2, full - (est() - kmMax) / n)); q.parts.forEach(x => { x.km = cut; }); }
+    const n = q.parts.length, x0 = q.parts[0], same = !q.fixed;
+    const name = !same ? q.parts.map(x => x.sec / 60).join('-') + `${NB}min vite` : n > 1 ? `${n} × ${repLbl(x0)}` : `${repLbl(x0)} sans pause`;
+    const segs = []; q.parts.forEach((x, j) => { segs.push([secOf(x), 'work']); if (j < n - 1) segs.push([recOf(x), 'rec']); });
+    const short = secOf(x0) <= 90;
+    const lines = [];
+    if (!q.hidePace) lines.push(['Allure', fmtPace(q.p) + (x0.km ? `, soit ${fmtTime(secOf(x0))} par ${n > 1 ? 'répétition' : 'bloc'}` : '')]);
+    if (q.z) lines.push(['Intensité', short ? `${q.z} à la sensation : le cardio n'a pas le temps de monter` : zTxt(ctx, q.z)]);
+    if (q.z) lines.push(['Sensation', ZONE_INFO[q.z].feel]);
+    lines.push(['Comment', q.how]);
+    if (n > 1) lines.push(['Récupération', `${q.rec === 'same' ? 'même durée que l\'effort qui précède' : secLbl(q.rec)} entre chaque, ${q.recTxt}`]);
+    const steps = [step('Échauffement', 'warm', 900, efLines(ctx).slice(0, 1).concat([['Comment', 'Footing facile pour chauffer les muscles']])), strides(4, 20, 40),
+      step(name, 'work', segs.reduce((s, x) => s + x[0], 0), lines, { segs, main: true }),
+      step('Retour au calme', 'cool', 600, [['Allure', `${fmtPace(pc.recup)} ou plus lent`], ['Comment', 'Footing très lent, puis étirements légers']])];
+    return { date, type: 'quality', title: q.title, km: r5(est()), min: stepsSec(steps) / 60, zone: phase === 'foncier' ? 'Z3 – Z4' : q.z || 'Allure course', steps, terms: ['acc', ...q.terms], goal: q.goal, main: name, blocks: [] };
   }
   function renfo(date, phase, lvl) {
-    // Programme détaillé fourni par le module Renfo (minuteur guidé) quand il est chargé
-    if (typeof Renfo !== 'undefined') {
-      const pr = Renfo.program(phase, lvl);
-      return { date, type: 'renfo', title: 'Renforcement coureur', km: 0, min: Math.round(Renfo.totalSec(pr) / 60), zone: '',
-        blocks: [{ t: `Circuit ${pr.rounds} tours · ${pr.focus}`, d: pr.items.map(it => Renfo.EX[it.id].name).join(', '), c: 'renfo' },
-                 { t: 'Récupération', d: `${pr.rest}${NB}s entre exercices, 1${NB}min 30 entre tours`, c: 'cool' }] };
-    }
-    const focus = { foncier: 'tendons et gainage', seuil: 'puissance et pliométrie légère', specifique: 'maintien et gainage', affutage: 'activation légère' }[phase] || 'gainage';
-    return { date, type: 'renfo', title: 'Renforcement coureur', km: 0, min: phase === 'affutage' ? 20 : 35, zone: '',
-      blocks: [{ t: `Circuit ${phase === 'affutage' ? '2' : '3'} tours · ${focus}`, d: 'Gainage, fentes, squat sur une jambe, mollets, pont fessier', c: 'renfo' },
-               { t: 'Récupération', d: `30${NB}s entre exercices, 1${NB}min 30 entre tours`, c: 'cool' }] };
+    const pr = Renfo.program(phase, lvl);
+    return { date, type: 'renfo', title: 'Renforcement coureur', km: 0, min: Math.round(Renfo.totalSec(pr) / 60), zone: '', prog: pr,
+      goal: 'Muscler tes jambes et ton tronc pour courir plus solide et éviter les blessures.',
+      blocks: [{ t: `Circuit ${pr.rounds} tours · ${pr.focus}`, d: pr.items.map(it => Renfo.EX[it.id].name).join(', '), c: 'renfo' },
+               { t: 'Récupération', d: `${pr.rest}${NB}s entre exercices, 1${NB}min 30 entre tours`, c: 'cool' }] };
   }
   function raceSession(date, race, ctx) {
-    const d = +race.distance;
-    const goal = ctx.pc.target ? `Objectif ${fmtTime(ctx.pc.target)}` : `Temps estimé ${fmtTime(ctx.pc.predicted)}`;
-    return { date, type: 'race', title: race.name || 'Course', km: d, min: ctx.pc.race * d / 60, zone: '', race: true,
-      blocks: [{ t: goal, d: `Allure cible ${fmtPace(ctx.pc.race)}`, c: 'race' },
-               { t: 'Stratégie', d: 'Pars légèrement plus lentement que l\'allure cible les 2 premiers km, puis cale-toi', c: 'q' },
-               { t: 'Échauffement', d: `10–15${NB}min de footing + 3 accélérations, 20${NB}min avant le départ`, c: 'ef' }] };
+    const d = +race.distance, sec = ctx.pc.race * d, P = ctx.pc.race;
+    const part = (t, a, lines) => step(t, 'race', sec * a, lines);
+    return { date, type: 'race', title: race.name || 'Course', km: d, min: sec / 60, zone: '', race: true, terms: ['course'], blocks: [],
+      goal: ctx.pc.target ? `Objectif : ${fmtTime(ctx.pc.target)}, soit ${fmtPace(P)}.` : `Temps estimé : ${fmtTime(ctx.pc.predicted)}, soit ${fmtPace(P)}.`,
+      steps: [step('Échauffement', 'warm', 900, [['Quand', `Termine environ 10${NB}min avant le départ`], ['Comment', d >= 40 ? 'Quelques minutes de trot suffisent, garde ton énergie' : 'Footing facile puis 3 accélérations']], { extra: true }),
+        part('Départ prudent', .15, [['Allure', `${fmtPace(P + 5)} environ`], ['Comment', 'Ne te laisse pas emporter par la foule']]),
+        part('Cœur de course', .65, [['Allure', fmtPace(P)], ['Comment', d >= 20 ? 'Reste régulier, bois et mange comme à l\'entraînement' : 'Reste régulier, relâche les épaules']]),
+        part('Fin de course', .2, [['Allure', `${fmtPace(P)} ou plus vite`], ['Comment', 'Si tu te sens bien, accélère petit à petit']])] };
   }
   function restSession(date, title = 'Repos', d = 'Repos complet ou marche, mobilité douce') {
-    return { date, type: 'rest', title, km: 0, min: 0, zone: '', blocks: [{ t: 'Récupération', d, c: 'rest' }] };
+    return { date, type: 'rest', title, km: 0, min: 0, zone: '', goal: 'Laisser ton corps récupérer : c\'est pendant le repos que tu progresses.', blocks: [{ t: 'Récupération', d, c: 'rest' }] };
   }
 
   // ---- Choix des jours ----
@@ -256,15 +311,16 @@ const Plan = (() => {
     const extra = (p.races || []).filter(r => r.id !== race.id && r.date < race.date);
 
     const weeks = [];
-    let buildIdx = 0;
+    let buildIdx = 0, reached = 0; // reached = plus gros volume hebdo réellement atteint
     for (let i = 0; i < n; i++) {
       const phase = phaseOf(i), ws = add(start, i * 7);
       let wk, recup = false;
       const fromEnd = n - 1 - i;
-      if (phase === 'affutage') wk = fromEnd === 0 ? dist + peak * 0.25 : peak * (fromEnd === 1 ? 0.6 : 0.75);
+      if (phase === 'affutage') wk = fromEnd === 0 ? dist + peak * 0.25 : (reached || startKm) * (fromEnd === 1 ? 0.6 : 0.75);
       else {
         wk = Math.min(peak, startKm * Math.pow(1.08, buildIdx));
         if (i % 4 === 3 && i < rest - 1) { wk *= 0.75; recup = true; } else buildIdx++;
+        reached = Math.max(reached, wk);
       }
       const sessions = [];
       const isRaceWeek = fromEnd === 0;
@@ -274,25 +330,26 @@ const Plan = (() => {
           if (toRace === 0) sessions.push(raceSession(ds, race, ctx));
           else if (toRace < 0) continue;
           else if (!runDays.includes(d)) continue;
-          else if (toRace === 1) sessions.push({ ...ef(ds, 3, ctx, 'Déblocage'), blocks: [{ t: 'Déblocage', d: `15${NB}min très facile + 3 accélérations de 15${NB}s`, c: 'ef' }] });
+          else if (toRace === 1) sessions.push(ef(ds, 3, ctx, 'Déblocage', 'deblocage'));
           else if (toRace === 2) sessions.push(restSession(ds, 'Repos', 'Repos complet, hydratation et repas riches en glucides'));
-          else if (d === q1 && toRace >= 3) sessions.push(quality(ds, 6, ctx, 'affutage', 0, dist, lvl));
-          else sessions.push(ef(ds, 5, ctx, 'Footing + lignes droites'));
+          else if (d === q1 && toRace >= 3) sessions.push(quality(ds, 8, ctx, 'affutage', 0, dist, lvl));
+          else sessions.push(ef(ds, 5, ctx, 'Footing + lignes droites', 'droites'));
         }
       } else {
         const nQ = q1 == null ? 0 : (phase === 'affutage' || recup) ? 1 : (lvl === 'confirme' && q2 != null && phase !== 'foncier') ? 2 : 1;
         const qDays = nQ === 2 ? [q1, q2] : nQ === 1 ? [q1] : [];
         const longKm = Math.min(LONGCAP, wk * (lvl === 'debutant' ? 0.38 : 0.32));
-        const qKm = Math.max(5, wk * 0.2);
+        const qSess = qDays.map((d, j) => quality(fmt(add(ws, d)), Math.max(8, wk * (nQ === 2 ? 0.24 : 0.35)), ctx, phase, i + j, dist, lvl));
+        const qTot = qSess.reduce((x, q) => x + q.km, 0);
         const efDays = runDays.filter(d => d !== longDay && !qDays.includes(d));
-        const efKm = efDays.length ? Math.max(4, (wk - longKm - qKm * nQ) / efDays.length) : 0;
+        const efKm = efDays.length ? Math.max(4, (wk - longKm - qTot) / efDays.length) : 0;
         for (let d = 0; d < 7; d++) {
           const ds = fmt(add(ws, d));
           if (d === longDay) sessions.push(long(ds, longKm, ctx, phase, dist));
-          else if (qDays.includes(d)) sessions.push(quality(ds, qKm, ctx, phase, i + qDays.indexOf(d), dist, lvl));
+          else if (qDays.includes(d)) sessions.push(qSess[qDays.indexOf(d)]);
           else if (efDays.includes(d)) {
             const s0 = ef(ds, efKm, ctx);
-            if (renfoDay == null && d === efDays[0]) s0.blocks.push({ t: 'Renfo express', d: `15${NB}min de gainage après le footing`, c: 'renfo' });
+            if (renfoDay == null && d === efDays[0]) { s0.steps.push(step('Renfo express', 'renfo', 900, [['Comment', 'Gainage après le footing : planche, pont fessier, planche latérale']])); s0.min += 15; }
             sessions.push(s0);
           } else if (d === renfoDay) sessions.push(renfo(ds, phase, lvl));
         }

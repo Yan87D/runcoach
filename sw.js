@@ -1,5 +1,5 @@
 // Service worker : met l'application en cache pour un usage hors ligne.
-const CACHE = 'runcoach-v1.4';
+const CACHE = 'runcoach-v1.5';
 const ASSETS = ['./', './index.html', './css/app.css', './js/store.js', './js/plan.js', './js/fatigue.js', './js/garmin.js', './js/metrics.js', './js/renfo.js', './js/conseils.js', './js/app.js', './manifest.json', './icons/icon.svg', './icons/apple-touch-icon.png', './icons/icon-192.png', './icons/icon-512.png'];
 
 self.addEventListener('install', e => {

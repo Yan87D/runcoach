@@ -190,3 +190,18 @@ textarea.f{resize:vertical;min-height:60px;line-height:1.4}
 .zdot{width:10px;height:28px;border-radius:4px;flex:none}
 .zt{flex:1;min-width:0}.zt b{display:block;font-size:14px}.zt small{display:block;font-size:12px;line-height:1.3}
 .zv{text-align:right;flex:none}.zv b{display:block;font-size:14px;white-space:nowrap}.zv small{display:block;font-size:12px;white-space:nowrap}
+
+/* v1.5 : fiche de séance */
+.sbar{display:flex;gap:1px;height:22px;border-radius:6px;overflow:hidden;margin-top:12px}
+.sbar span{min-width:2px}
+.sleg{display:flex;flex-wrap:wrap;gap:4px 14px;margin:8px 0 4px;font-size:12px;color:var(--mute)}
+.sleg i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px}
+.st{display:flex;gap:12px;padding:14px 0;border-top:1px solid var(--line)}
+.sleg+.st{border-top:0}
+.sn{flex:none;width:28px;height:28px;border-radius:50%;border:2px solid var(--line);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px}
+.sb{flex:1;min-width:0}
+.sh{display:flex;justify-content:space-between;gap:10px;margin-bottom:4px}
+.sh span{flex:none;font-weight:600}
+.st.main .sh b{color:var(--orange);font-size:18px}
+.sl{display:flex;gap:10px;font-size:14px;line-height:1.45;margin-top:3px}
+.sl>span{flex:none;width:92px;color:var(--mute)}

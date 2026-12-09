@@ -25,6 +25,7 @@ const App = (() => {
   let S = { profiles: [], activeId: null };
   let screen = 'accueil', planTab = 'plan', openWeek = null, formId = null, redoCheck = false;
   let dataTab = 'import', pending = null, busy = null, openAct = null, histLimit = 30;
+  let detail = { ds: null, from: 'accueil', y: 0 };
   let conseilTab = 'nut', openEx = null, tm = null;
 
   const today = () => Plan.fmt(new Date());
@@ -43,6 +44,8 @@ const App = (() => {
     const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg;
     document.body.appendChild(t); setTimeout(() => t.remove(), 2200);
   }
+
+  const V = {};
 
   // ---- Plan, séance du jour ----
   function getPlan(p) {
@@ -82,6 +85,54 @@ const App = (() => {
   function blocksHtml(s) {
     return s.blocks.map(b => `<div class="session-block ${b.c || ''}"><b>${esc(b.t)}</b><div class="mute">${esc(b.d)}</div></div>`).join('');
   }
+  // ---- Déroulé d'une séance ----
+  const TERMS = {
+    ef: ['Endurance', 'Course facile, où tu peux parler en phrases complètes. Si tu es essoufflé, ralentis ou marche.'],
+    zone: ['Zones Z1 à Z5', 'Cinq niveaux d\'effort selon ton cœur, de très facile (Z1) à maximal (Z5). Le détail est dans Plan → Zones cardio.'],
+    acc: ['Accélérations', 'Courtes montées en vitesse progressives. Elles préparent les muscles, ce ne sont pas des sprints.'],
+    recup: ['Récupération', 'Le temps entre deux efforts. Tu continues de trottiner ou de marcher pour repartir en forme.'],
+    seuil: ['Seuil', 'L\'allure la plus rapide que tu pourrais tenir environ une heure.'],
+    vma: ['VMA', 'Vitesse maximale aérobie : la vitesse à laquelle ton souffle est à son maximum. Tu la tiens environ 6 minutes.'],
+    fartlek: ['Fartlek', 'Alternance de passages rapides et lents, à la sensation.'],
+    cote: ['Côtes', 'Montées courtes répétées. La pente fait travailler les muscles sans devoir courir très vite.'],
+    tempo: ['Tempo', 'Effort soutenu et régulier, sans pause.'],
+    course: ['Allure de course', 'La vitesse à tenir le jour J pour atteindre ton temps visé.']
+  };
+  const BAR = { warm: 'var(--lime)', ef: 'var(--lime)', work: 'var(--orange)', rec: 'var(--mute)', cool: 'var(--blue)', race: 'var(--red)', renfo: 'var(--blue)' };
+  const BAR_LBL = [['ef', 'facile'], ['work', 'effort'], ['rec', 'récupération'], ['cool', 'retour au calme'], ['race', 'course']];
+  const secTxt = x => x < 60 ? x + NB + 's' : Plan.fmtMin(Math.round(x / 60));
+  function stepsHtml(s) {
+    if (!s.steps) return blocksHtml(s);
+    const segs = s.steps.filter(x => x.sec && !x.extra).flatMap(x => x.segs || [[x.sec, x.c]]).map(([a, c]) => [a, c === 'warm' ? 'ef' : c === 'renfo' ? 'cool' : c]);
+    const used = new Set(segs.map(x => x[1]));
+    let n = 0;
+    return `<div class="sbar" role="img" aria-label="Déroulé de la séance">${segs.map(([a, c]) => `<span style="flex:${a};background:${BAR[c]}"></span>`).join('')}</div>
+      <div class="sleg">${BAR_LBL.filter(([k]) => used.has(k)).map(([k, l]) => `<span><i style="background:${BAR[k]}"></i>${l}</span>`).join('')}</div>
+      ${s.steps.map(x => `<div class="st ${x.main ? 'main' : ''}"><div class="sn" style="border-color:${BAR[x.c] || 'var(--line)'}">${x.c === 'info' ? '💧' : ++n}</div>
+        <div class="sb"><div class="sh"><b>${esc(x.t)}</b>${x.sec ? `<span>${secTxt(x.sec)}</span>` : ''}</div>
+        ${x.lines.map(([k, v]) => `<div class="sl"><span>${esc(k)}</span><div>${esc(v)}</div></div>`).join('')}</div></div>`).join('')}`;
+  }
+  const termsHtml = s => s.terms && s.terms.length ? `<div class="card"><h3>Les mots à connaître</h3>${s.terms.map(k => `<div class="sl" style="margin-top:8px"><div><b>${esc(TERMS[k][0])}</b> <span class="mute">: ${esc(TERMS[k][1])}</span></div></div>`).join('')}</div>` : '';
+
+  V.detail = p => {
+    const plan = getPlan(p), ds = detail.ds, t = today(), s = chosenSession(p, plan, ds), done = (p.done || {})[ds];
+    let html = `<section class="wrap"><button class="link" onclick="App.closeSession()">← Retour</button>
+      <p class="mute" style="margin-top:8px">${dLong(ds)}</p>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><h1>${esc(s.title)}</h1>${typeTag(s)}</div>
+      ${s.main ? `<p class="num" style="font-size:26px;color:var(--orange);margin-top:2px">${esc(s.main)}</p>` : ''}
+      ${s.type === 'rest' ? '' : `<div class="row" style="margin-top:12px"><div class="stat"><small>Durée</small><div class="num">${Plan.fmtMin(s.min)}</div></div>${s.km ? `<div class="stat"><small>Distance</small><div class="num">${kmTxt(s.km)}</div></div>` : ''}</div>`}
+      ${s.goal ? `<div class="card" style="margin-top:12px"><h3>Le but</h3><p style="margin-top:4px">${esc(s.goal)}</p></div>` : ''}`;
+    if (s.prog) {
+      html += `<div class="card"><h3>${s.title === 'Mobilité douce' ? 'La routine, à faire 2 à 3 fois' : `Le circuit : ${s.prog.rounds} tours`}</h3>
+        <p class="mute" style="margin:4px 0 8px">${s.prog.rest}${NB}s de pause entre exercices. Touche un exercice pour voir le geste.</p>
+        ${s.prog.items.map(it => exRow(it, openEx === it.id)).join('')}</div>
+        ${ds === t ? `<button class="btn" onclick="App.startRenfo('${s.title === 'Mobilité douce' ? 'mob' : 'prog'}')">▶ Lancer la séance guidée</button>` : ''}`;
+    } else html += `<div class="card"><h3>Le déroulé</h3>${stepsHtml(s)}</div>`;
+    html += termsHtml(s);
+    if (s.type !== 'rest' && ds <= t) html += `<button class="btn ${done ? 'ghost' : ''}" onclick="App.toggleDone('${ds}')">${done ? 'Faite ✓ (annuler)' : 'Marquer comme faite'}</button>`;
+    return html + '</section>';
+  };
+
   function sessionMeta(s) {
     const parts = [];
     if (s.km) parts.push(kmTxt(s.km));
@@ -95,7 +146,6 @@ const App = (() => {
   }
 
   // ---- Écrans ----
-  const V = {};
 
   V.profils = () => {
     const list = S.profiles.map(p => {
@@ -198,7 +248,7 @@ const App = (() => {
         const ds = Plan.fmt(Plan.add(Plan.parse(wk.start), d));
         const s = Plan.sessionOn(plan, ds);
         const done = (p.done || {})[ds] || (p.activities || []).some(x => x.date === ds);
-        html += `<div class="day ${ds === t ? 'today' : ds < t ? 'past' : ''}" onclick="App.openWeekOf('${ds}')" title="${s ? esc(s.title) : 'Repos'}">${D1[d]}<b>${Plan.parse(ds).getDate()}</b><div class="dot" style="background:${s ? TYPE_COLOR[s.type] : 'var(--card)'}"></div><div class="ck">${done ? '✓' : ''}</div></div>`;
+        html += `<div class="day ${ds === t ? 'today' : ds < t ? 'past' : ''}" onclick="App.openSession('${ds}')" title="${s ? esc(s.title) : 'Repos'}">${D1[d]}<b>${Plan.parse(ds).getDate()}</b><div class="dot" style="background:${s ? TYPE_COLOR[s.type] : 'var(--card)'}"></div><div class="ck">${done ? '✓' : ''}</div></div>`;
       }
       html += `</div><p class="mute" style="margin-top:8px">● vert : endurance · ● orange : qualité · ● bleu : renfo · ● rouge : course</p>`;
     }
@@ -208,7 +258,8 @@ const App = (() => {
     html += `<div class="card" style="margin-top:14px">
       <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start"><span class="tag t-orange">Aujourd'hui</span>${done ? '<span class="tag t-lime">Faite ✓</span>' : c && c.choice === 'adapted' ? '<span class="tag t-yellow">Adaptée</span>' : ''}</div>
       <h3 style="margin-top:6px">${esc(s.title)}</h3><div class="mute">${sessionMeta(s) || 'Récupération'}</div>
-      ${s.type === 'rest' ? '' : `<button class="btn" style="margin-top:14px" onclick="App.go('seance')">${c ? 'Voir ma séance →' : 'Vérifier ma forme →'}</button>`}
+      <button class="btn ghost" style="margin-top:14px" onclick="App.openSession('${t}')">Voir le déroulé</button>
+      ${s.type === 'rest' ? '' : `<button class="btn" style="margin-top:8px" onclick="App.go('seance')">${c ? 'Voir ma séance →' : 'Vérifier ma forme →'}</button>`}
     </div>`;
     const tip = tipFor(s, plan, wk);
     html += `<div class="card"><h3>Conseil du jour</h3><p class="mute" style="margin-top:4px">${tip}</p></div></section>`;
@@ -270,7 +321,7 @@ const App = (() => {
       <div style="text-align:right;margin-top:6px"><button class="link" onclick="App.redo()">Refaire le check</button></div></div>`;
     html += `<div class="card"><div style="display:flex;justify-content:space-between;align-items:center"><h3>${changed && c.choice !== 'original' ? 'Séance adaptée' : 'Ta séance'}</h3>${typeTag(shown)}</div>`;
     if (changed) html += `<div class="compare" style="margin:10px 0"><div class="${c.choice === 'original' ? '' : 'old'}">${esc(base.title)}${base.km ? ' · ' + kmTxt(base.km) : ''}</div><div>→</div><div style="color:${c.choice === 'original' ? 'var(--mute)' : 'var(--lime)'};font-weight:600;${c.choice === 'original' ? 'text-decoration:line-through' : ''}">${esc(ad.title)}${ad.km ? ' · ' + kmTxt(ad.km) : ''}</div></div>`;
-    html += `<h3 style="font-size:16px;margin-top:6px">${esc(shown.title)}</h3><div class="mute">${sessionMeta(shown)}</div>${blocksHtml(shown)}`;
+    html += `<h3 style="font-size:16px;margin-top:6px">${esc(shown.title)}</h3><div class="mute">${sessionMeta(shown)}</div>${stepsHtml(shown)}`;
     if (shown.type === 'renfo') html += `<button class="btn ghost" style="margin-top:12px" onclick="App.startRenfo('${shown.title === 'Mobilité douce' ? 'mob' : 'prog'}')">▶ Lancer la séance guidée (minuteur)</button>`;
     const done = (p.done || {})[t];
     if (!c.choice && changed) html += `<div class="row" style="margin-top:14px"><button class="btn" onclick="App.choose('adapted')">Valider</button><button class="btn ghost" onclick="App.choose('original')">Garder l'originale</button></div>`;
@@ -310,8 +361,8 @@ const App = (() => {
         for (const s0 of w.sessions) {
           const s = chosenSession(p, plan, s0.date), done = (p.done || {})[s.date];
           const dow = (Plan.parse(s.date).getDay() + 6) % 7;
-          html += `<div class="ex"><span>${D3[dow]} ${Plan.parse(s.date).getDate()} · ${esc(s.title)}<br><span class="mute">${sessionMeta(s)}</span></span>
-            ${s.type === 'rest' ? '' : `<button class="icon-btn" style="${done ? 'background:var(--lime);color:#0d1117;border-color:var(--lime)' : ''}" onclick="App.toggleDone('${s.date}')" title="Marquer comme faite">✓</button>`}</div>`;
+          html += `<div class="ex" style="cursor:pointer" onclick="App.openSession('${s.date}')"><span>${D3[dow]} ${Plan.parse(s.date).getDate()} · ${esc(s.title)}<br><span class="mute">${s.main ? esc(s.main) + ' · ' : ''}${sessionMeta(s)}</span></span><span style="display:flex;align-items:center;gap:8px">
+            ${s.type === 'rest' ? '' : `<button class="icon-btn" style="${done ? 'background:var(--lime);color:#0d1117;border-color:var(--lime)' : ''}" onclick="event.stopPropagation();App.toggleDone('${s.date}')" title="Marquer comme faite">✓</button>`}<span class="mute">›</span></span></div>`;
         }
         html += `</div>`;
       }
@@ -794,7 +845,7 @@ const App = (() => {
     av.textContent = p ? initial(p.name) : '?';
     av.style.borderColor = p ? p.color : 'var(--orange)';
     if (!p && !['profils', 'profilForm'].includes(screen)) screen = 'profils';
-    const navKey = { raceForm: 'plan', goalForm: 'plan', zonesForm: 'plan', actForm: 'donnees', timer: 'conseils' }[screen] || screen;
+    const navKey = { raceForm: 'plan', goalForm: 'plan', zonesForm: 'plan', detail: detail.from, actForm: 'donnees', timer: 'conseils' }[screen] || screen;
     document.body.classList.toggle('focus', screen === 'timer');
     document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.s === navKey));
     $('#view').innerHTML = (V[screen] || V.accueil)(p);
@@ -928,6 +979,8 @@ const App = (() => {
   // ---- Actions : plan ----
   function setPlanTab(t) { planTab = t; go('plan'); }
   function toggleWeek(i) { openWeek = openWeek === i ? -1 : i; render(); }
+  function openSession(ds) { detail = { ds, from: screen, y: window.scrollY }; openEx = null; go('detail'); }
+  function closeSession() { const y = detail.y; go(detail.from); window.scrollTo(0, y); }
   function openWeekOf(ds) {
     const plan = getPlan(prof()); const w = Plan.weekOf(plan, ds);
     planTab = 'plan'; openWeek = w ? w.i : null; go('plan');
@@ -1094,7 +1147,7 @@ const App = (() => {
   document.addEventListener('DOMContentLoaded', init);
 
   return { go, select, editProfile, saveProfile, deleteProfile, editRace, saveRace, deleteRace, editGoal, saveGoal, deleteGoal, goalType, restartPlan,
-    togPain, analyse, choose, redo, cancelRedo, toggleDone, planTab: setPlanTab, toggleWeek, openWeekOf, exportData, importData,
+    togPain, analyse, choose, redo, cancelRedo, toggleDone, planTab: setPlanTab, toggleWeek, openWeekOf, openSession, closeSession, exportData, importData,
     dataTab: setDataTab, importFiles, dropFile, importCapture, confirmImport, cancelImport, editAct, saveAct, saveZones, toggleAct, deleteAct, moreHist, saveApiKey, clearApiKey,
     conseilTab: setConseilTab, toggleEx, startRenfo, timerPause, timerSkip, timerQuit };
 })();

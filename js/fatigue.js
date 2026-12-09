@@ -41,8 +41,8 @@ const Fatigue = (() => {
     }
     if (s.type === 'renfo') {
       if (a.level === 'frais' && !a.pains.length) return s;
-      return { ...s, title: 'Mobilité douce', min: 20, changed: true,
-        blocks: [{ t: 'Mobilité', d: '20 min : hanches, chevilles, dos, respiration', c: 'cool' }] };
+      return { ...s, title: 'Mobilité douce', min: 20, changed: true, prog: Renfo.mobility(), goal: 'Assouplir et détendre le corps sans le fatiguer.',
+        blocks: [{ t: 'Mobilité', d: 'Routine guidée de 6 min, à faire 2 à 3 fois : hanches, chevilles, mollets, dos', c: 'cool' }] };
     }
     if (a.level === 'frais' && !a.pains.length) return s;
     let f = a.level === 'frais' ? 0.8 : a.level === 'modere' ? (s.type === 'ef' ? 1 : 0.9) : 0.6;
